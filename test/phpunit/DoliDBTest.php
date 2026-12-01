@@ -129,6 +129,48 @@ class DoliDBTest extends CommonClassTest
 	}
 
 	/**
+	 * testConnectFailedWithoutWarning
+	 *
+	 * A refused connection must be reported by the driver ($db->connected and $db->error), not by a PHP warning
+	 * (before PHP 8.1, mysqli prints one when the connection is refused).
+	 *
+	 * @return	void
+	 */
+	public function testConnectFailedWithoutWarning()
+	{
+		global $conf,$user,$langs,$db;
+		$conf = $this->savconf;
+		$user = $this->savuser;
+		$langs = $this->savlangs;
+		$db = $this->savdb;
+
+		if (!in_array($db->type, array('mysql', 'mysqli'))) {
+			$this->markTestSkipped('This test is only implemented for MySQL/MariaDB.');
+		}
+
+		// A warning is thrown away by a PHPUnit handler when the driver catches it, so collect it with our own handler
+		$warnings = array();
+		set_error_handler(function ($errno, $errstr) use (&$warnings) {
+			if (error_reporting() & $errno) {	// Not reported when silenced with @
+				$warnings[] = $errstr;
+			}
+			return true;
+		});
+		try {
+			foreach (array($conf->db->host, 'ssl://'.$conf->db->host) as $host) {
+				$baddb = getDoliDBInstance($db->type, $host, 'nosuchuser', 'wrongpassword', '', (int) $conf->db->port);
+
+				$this->assertFalse($baddb->connected, 'Connection to '.$host.' with a wrong login must fail');
+				$this->assertNotEmpty($baddb->error);
+			}
+		} finally {
+			restore_error_handler();
+		}
+
+		$this->assertSame(array(), $warnings);
+	}
+
+	/**
 	 * testPrepareExecute
 	 *
 	 * @return	void
