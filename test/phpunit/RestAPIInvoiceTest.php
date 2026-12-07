@@ -223,6 +223,55 @@ class RestAPIInvoiceTest extends AbstractRestAPITest
 	}
 
 	/**
+	 * A partial update preserves stored dates, tax, pricing, discount and description.
+	 *
+	 * @return void
+	 */
+	public function testRestInvoicePartialLineUpdateKeepsOtherFields()
+	{
+		$test = "Partially update a customer invoice line";
+		$socid = $this->createThirdparty($test);
+		array_unshift($this->objectstodelete, 'thirdparties/'.$socid);
+		$invoice_id = $this->createInvoice($test, $socid);
+		array_unshift($this->objectstodelete, 'invoices/'.$invoice_id);
+		$linesEndpoint = 'invoices/'.$invoice_id.'/lines';
+
+		$result = $this->getUrl($linesEndpoint, $test, 'POST', array(
+			'desc' => 'Partial update test',
+			'subprice' => 120,
+			'qty' => 2,
+			'remise_percent' => 10,
+			'price_base_type' => 'TTC',
+			'tva_tx' => 20,
+			'localtax1_tx' => 0,
+			'localtax2_tx' => 0,
+			'date_start' => dol_mktime(12, 0, 0, 1, 1, 2026),
+			'date_end' => dol_mktime(12, 0, 0, 1, 31, 2026),
+			'product_type' => 1,
+			'ref_ext' => 'partial-line-test',
+		));
+		$line_id = (int) $result['content'];
+		$this->assertGreaterThan(0, $line_id);
+		$before = $this->getUrl($linesEndpoint, $test)['content'][0];
+
+		$endpoint = $linesEndpoint.'/'.$line_id;
+		$this->getUrl($endpoint, $test, 'PUT', array('qty' => 3, 'desc' => null));
+		$after = $this->getUrl($linesEndpoint, $test)['content'][0];
+
+		foreach (array('desc', 'subprice', 'subprice_ttc', 'remise_percent', 'tva_tx', 'date_start', 'date_end', 'product_type', 'ref_ext', 'rang', 'multicurrency_subprice') as $field) {
+			$this->assertEquals($before[$field], $after[$field], "$test must preserve $field");
+		}
+		$this->assertEquals(3, $after['qty']);
+		$this->assertEquals(270, $after['total_ht']);
+		$this->assertEquals(324, $after['total_ttc']);
+
+		$this->getUrl($endpoint, $test, 'PUT', array('subprice' => 0));
+		$after = $this->getUrl($linesEndpoint, $test)['content'][0];
+		$this->assertEquals(0, $after['total_ht']);
+		$this->assertEquals(0, $after['multicurrency_subprice']);
+	}
+
+	/**
 	 * External and internal contacts are removed, and a contact that is not linked to the invoice is not found
 	 *
 	 * @return void

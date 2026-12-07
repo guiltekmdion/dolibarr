@@ -574,7 +574,7 @@ class Invoices extends DolibarrApi
 	 *
 	 * @param	int   $id             Id of invoice to update
 	 * @param	int   $lineid         Id of line to update
-	 * @param	array $request_data   InvoiceLine data
+	 * @param	array $request_data   InvoiceLine data. Omitted or null values preserve the stored line fields.
 	 * @phan-param ?array<string,string> $request_data
 	 * @phpstan-param ?array<string,string> $request_data
 	 * @return	Object				  Object with cleaned properties
@@ -600,11 +600,6 @@ class Invoices extends DolibarrApi
 			throw new RestException(403, 'Access not allowed for login '.DolibarrApiAccess::$user->login);
 		}
 
-		$request_data = (object) $request_data;
-
-		$request_data->desc = sanitizeVal($request_data->desc, 'restricthtml');
-		$request_data->label = sanitizeVal($request_data->label);
-
 		$invoiceline = new FactureLigne($this->db);
 		$result = $invoiceline->fetch($lineid);
 		if (!$result) {
@@ -615,33 +610,59 @@ class Invoices extends DolibarrApi
 			throw new RestException(403, 'Line does not belong to this invoice');
 		}
 
+		$request_data = (object) $request_data;
+		$desc = isset($request_data->desc) ? sanitizeVal($request_data->desc, 'restricthtml') : $invoiceline->desc;
+		$label = isset($request_data->label) ? sanitizeVal($request_data->label) : $invoiceline->label;
+
+		$vatrate = $request_data->tva_tx ?? $invoiceline->tva_tx;
+		if (!isset($request_data->tva_tx) && !empty($invoiceline->vat_src_code)) {
+			$vatrate .= ' ('.$invoiceline->vat_src_code.')';
+		}
+
+		// With no new price, keep the line's original price basis.
+		$pricechanged = isset($request_data->subprice) || isset($request_data->multicurrency_subprice);
+		$price_base_type = $pricechanged ? (!empty($request_data->price_base_type) ? $request_data->price_base_type : 'HT') : $invoiceline->getPriceBaseType();
+		$subprice = $request_data->subprice ?? ($price_base_type === 'TTC' ? $invoiceline->subprice_ttc : $invoiceline->subprice);
+		$multicurrency_subprice = $request_data->multicurrency_subprice ?? 0;
+		if (!isset($request_data->subprice) && isset($request_data->multicurrency_subprice)) {
+			$subprice = 0;
+		}
+		if (!$pricechanged) {
+			$multicurrency_subprice = $invoiceline->multicurrency_subprice;
+			if ($price_base_type === 'TTC' && (float) $invoiceline->subprice != 0.0) {
+				// The stored foreign unit price is tax-exclusive. The calculator needs both prices on the same basis.
+				$multicurrency_subprice *= (float) $invoiceline->subprice_ttc / (float) $invoiceline->subprice;
+			}
+		}
+
+		// Omitted or null fields keep their saved values. updateline() merges any supplied extrafields.
 		$updateRes = $this->invoice->updateline(
 			$lineid,
-			$request_data->desc,
-			$request_data->subprice,
-			$request_data->qty,
-			$request_data->remise_percent,
-			$request_data->date_start,
-			$request_data->date_end,
-			$request_data->tva_tx,
-			$request_data->localtax1_tx,
-			$request_data->localtax2_tx,
-			$request_data->price_base_type ? $request_data->price_base_type : 'HT',
-			$request_data->info_bits,
-			$request_data->product_type,
-			$request_data->fk_parent_line,
+			$desc,
+			$subprice,
+			$request_data->qty ?? $invoiceline->qty,
+			$request_data->remise_percent ?? $invoiceline->remise_percent,
+			$request_data->date_start ?? $invoiceline->date_start,
+			$request_data->date_end ?? $invoiceline->date_end,
+			$vatrate,
+			$request_data->localtax1_tx ?? $invoiceline->localtax1_tx,
+			$request_data->localtax2_tx ?? $invoiceline->localtax2_tx,
+			$price_base_type,
+			$request_data->info_bits ?? $invoiceline->info_bits,
+			$request_data->product_type ?? $invoiceline->product_type,
+			$request_data->fk_parent_line ?? $invoiceline->fk_parent_line,
 			0,
-			$request_data->fk_fournprice,
-			$request_data->pa_ht,
-			$request_data->label,
-			$request_data->special_code,
-			$request_data->array_options,
-			$request_data->situation_percent,
-			$request_data->fk_unit,
-			$request_data->multicurrency_subprice,
+			$request_data->fk_fournprice ?? $invoiceline->fk_fournprice,
+			$request_data->pa_ht ?? $invoiceline->pa_ht,
+			$label,
+			$request_data->special_code ?? $invoiceline->special_code,
+			$request_data->array_options ?? array(),
+			$request_data->situation_percent ?? $invoiceline->situation_percent,
+			$request_data->fk_unit ?? $invoiceline->fk_unit,
+			$multicurrency_subprice,
 			0,
-			$request_data->ref_ext,
-			$request_data->rang
+			$request_data->ref_ext ?? $invoiceline->ref_ext,
+			$request_data->rang ?? $invoiceline->rang
 		);
 
 		if ($updateRes > 0) {
